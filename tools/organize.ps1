@@ -4,14 +4,11 @@ param([string]$ToolDir)
 $ErrorActionPreference = 'Stop'
 
 # works 配下のグループ階層を「親\子」の相対パスで列挙する。
-# 作品は今やファイル（YYYYMMDD-タイトル.clip）なので、フォルダは基本すべてグループ。
-# 名前が YYYYMMDD- で始まるフォルダだけは紛らわしいため候補に出さない
 function Get-GenrePaths {
     param([string]$Dir, [string]$Prefix, [int]$Depth)
     $list = @()
     if ($Depth -ge 6) { return $list }
     foreach ($d in @(Get-ChildItem -LiteralPath $Dir -Directory | Sort-Object Name)) {
-        if ($d.Name -match '^\d{8}-.+$') { continue }
         $rel = if ($Prefix -eq '') { $d.Name } else { "$Prefix\$($d.Name)" }
         $list += $rel
         $list += Get-GenrePaths -Dir $d.FullName -Prefix $rel -Depth ($Depth + 1)
@@ -250,11 +247,6 @@ try {
         }
         if (@($genreSegments | Where-Object { $_.IndexOfAny(':*?"<>|'.ToCharArray()) -ge 0 }).Count -gt 0) {
             Write-Host "  スキップ: $($clip.Name)（グループに : * ? `" < > | は使えません）"
-            $skipped++
-            continue
-        }
-        if (@($genreSegments | Where-Object { $_ -match '^\d{8}' }).Count -gt 0) {
-            Write-Host "  スキップ: $($clip.Name)（8桁の数字で始まるグループ名は作品の名前と紛らわしいため使えません）"
             $skipped++
             continue
         }

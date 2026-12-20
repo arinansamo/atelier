@@ -54,6 +54,9 @@ $t = [System.IO.File]::ReadAllText((Join-Path $repo 'tools\organize.ps1'))
 $anchor1 = 'if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return $null }'
 $patch1 = @'
 if ($env:ATELIER_TEST_CANCEL -eq '1') { return $null }
+    if ($env:ATELIER_TEST_SELECT_GROUP) {
+        $genreBoxes[0].SelectedItem = $env:ATELIER_TEST_SELECT_GROUP
+    }
     $specs = @($env:ATELIER_TEST_GRID -split ';')
     for ($ti = 0; $ti -lt $checkBoxes.Count -and $ti -lt $specs.Count; $ti++) {
         $parts = $specs[$ti] -split '\|'
@@ -150,6 +153,20 @@ $env:ATELIER_TEST_GRID = '~|版権＼つき'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $rootDir 'works\版権\つき\20260806-mmm.clip')) 'organize: fullwidth separator normalized'
 
+# 日付で始まるグループを手入力で作り、次回は実際の候補から選ぶ
+New-TestFile (Join-Path $wipDir 'first.clip')
+$env:ATELIER_TEST_GRID = '~|練習\20251201-冬'
+$out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
+$datedDir = Join-Path $rootDir 'works\練習\20251201-冬'
+Assert (Test-Path -LiteralPath (Join-Path $datedDir '20260101-first.clip')) 'organize: type a date-prefixed group'
+
+New-TestFile (Join-Path $wipDir 'second.clip')
+$env:ATELIER_TEST_GRID = '~'
+$env:ATELIER_TEST_SELECT_GROUP = '練習\20251201-冬'
+$out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
+$env:ATELIER_TEST_SELECT_GROUP = ''
+Assert (Test-Path -LiteralPath (Join-Path $datedDir '20260101-second.clip')) 'organize: select a date-prefixed group from the list'
+
 # ---- 4. organize: スキップ各種 ----
 # ① 行き先に同名の作品が既にある → その件はスキップ、既存の中身は無傷
 $existing = Join-Path $rootDir 'works\版権\ゆめアニメ\20260801-夏の絵.clip'
@@ -188,10 +205,6 @@ Assert ($out.Contains('グループに')) 'organize: invalid-char group message'
 $env:ATELIER_TEST_GRID = '~|\'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert ($out.Contains('グループが空')) 'organize: separator-only group message'
-
-$env:ATELIER_TEST_GRID = '~|20260101-x'
-$out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
-Assert ($out.Contains('紛らわしい')) 'organize: date-like group rejected'
 
 $env:ATELIER_TEST_GRID = '~'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
