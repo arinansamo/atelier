@@ -55,7 +55,7 @@ $anchor1 = 'if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) 
 $patch1 = @'
 if ($env:ATELIER_TEST_CANCEL -eq '1') { return $null }
     if ($env:ATELIER_TEST_SELECT_GROUP) {
-        $genreBoxes[0].SelectedItem = $env:ATELIER_TEST_SELECT_GROUP
+        Select-GroupFolder -Owner $form -Box $genreBoxes[0] -WorksDir $WorksDir
     }
     $specs = @($env:ATELIER_TEST_GRID -split ';')
     for ($ti = 0; $ti -lt $checkBoxes.Count -and $ti -lt $specs.Count; $ti++) {
@@ -68,6 +68,10 @@ if ($env:ATELIER_TEST_CANCEL -eq '1') { return $null }
         if ($parts.Count -gt 1) { $genreBoxes[$ti].Text = $parts[1] }
     }
 '@
+$pick = '$picked = [Atelier.FolderPicker]::Pick(''works 内の保存先を選択'', $start, $Owner.Handle)'
+$mockPick = '$picked = Join-Path $WorksDir $env:ATELIER_TEST_SELECT_GROUP'
+Assert ($t.Contains($pick)) 'patch anchor: organize folder picker'
+$t = $t.Replace($pick, $mockPick)
 $anchor2 = '$result = [System.Windows.Forms.MessageBox]::Show($owner, $Message, ''atelier'', ''YesNo'', ''Question'')'
 # 確認ダイアログの差し替え。ATELIER_TEST_RACE_FILE が指定されていれば「確認中に同名ファイルが生まれた」競合を再現する
 $patch2 = 'if ($env:ATELIER_TEST_RACE_FILE) { [System.IO.File]::WriteAllText($env:ATELIER_TEST_RACE_FILE, ''RACE-ORIGINAL'') }; $result = $env:ATELIER_TEST_CONFIRM'
@@ -153,7 +157,7 @@ $env:ATELIER_TEST_GRID = '~|版権＼つき'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $rootDir 'works\版権\つき\20260806-mmm.clip')) 'organize: fullwidth separator normalized'
 
-# 日付で始まるグループを手入力で作り、次回は実際の候補から選ぶ
+# 日付で始まるグループを手入力で作り、次回はフォルダ選択から指定する
 New-TestFile (Join-Path $wipDir 'first.clip')
 $env:ATELIER_TEST_GRID = '~|練習\20251201-冬'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
@@ -165,7 +169,20 @@ $env:ATELIER_TEST_GRID = '~'
 $env:ATELIER_TEST_SELECT_GROUP = '練習\20251201-冬'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 $env:ATELIER_TEST_SELECT_GROUP = ''
-Assert (Test-Path -LiteralPath (Join-Path $datedDir '20260101-second.clip')) 'organize: select a date-prefixed group from the list'
+Assert (Test-Path -LiteralPath (Join-Path $datedDir '20260101-second.clip')) 'organize: pick a date-prefixed folder'
+
+# 深い階層でも途中を省略せず、選んだ行だけに反映する
+$deepGroup = '練習\書籍\同じ名前が続く長いタイトルの書籍\第1部\顔／表情\正面\1-1 基本'
+$deepDir = Join-Path $rootDir "works\$deepGroup"
+[void][IO.Directory]::CreateDirectory($deepDir)
+New-TestFile (Join-Path $wipDir 'deep.clip')
+New-TestFile (Join-Path $wipDir 'other.clip')
+$env:ATELIER_TEST_SELECT_GROUP = $deepGroup
+$env:ATELIER_TEST_GRID = '~;~|ほか'
+$out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
+$env:ATELIER_TEST_SELECT_GROUP = ''
+Assert (Test-Path -LiteralPath (Join-Path $deepDir '20260101-deep.clip')) 'organize: deep selection preserves all levels'
+Assert (Test-Path -LiteralPath (Join-Path $rootDir 'works\ほか\20260101-other.clip')) 'organize: another row keeps its own group'
 
 # ---- 4. organize: スキップ各種 ----
 # ① 行き先に同名の作品が既にある → その件はスキップ、既存の中身は無傷

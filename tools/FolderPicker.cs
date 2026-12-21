@@ -2,7 +2,7 @@
 //
 // 旧来の FolderBrowserDialog (SHBrowseForFolder) には「新規フォルダー作成→改名→即OK」で
 // 改名前の古いパスを返す持病があり、Microsoft も新方式の使用を推奨しているため。
-// setup.ps1 が Add-Type -Path で実行時にコンパイルする。追加インストールは不要。
+// setup.ps1 と organize.ps1 が Add-Type -Path で実行時にコンパイルする。追加インストールは不要。
 using System;
 using System.Runtime.InteropServices;
 
@@ -63,6 +63,11 @@ namespace Atelier {
 
         // 戻り値: 選ばれたフォルダの絶対パス。キャンセル時は null
         public static string Pick(string title, string defaultPath) {
+            return Pick(title, defaultPath, GetConsoleWindow());
+        }
+
+        // 整理画面から開くときは最前面のフォームを親にする。
+        public static string Pick(string title, string defaultPath, IntPtr owner) {
             IFileDialog dlg = (IFileDialog)(new FileOpenDialogRCW());
             uint options;
             dlg.GetOptions(out options);
@@ -76,7 +81,7 @@ namespace Atelier {
                     dlg.SetFolder(folder);
                 } catch { }
             }
-            if (dlg.Show(GetConsoleWindow()) != 0) { return null; }   // 0以外＝キャンセル等
+            if (dlg.Show(owner) != 0) { return null; }   // 0以外＝キャンセル等
             IShellItem result;
             dlg.GetResult(out result);
             string path;

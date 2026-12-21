@@ -3,51 +3,86 @@ param([string]$ToolDir)
 
 $ErrorActionPreference = 'Stop'
 
-# works 配下のグループ階層を「親\子」の相対パスで列挙する。
-function Get-GenrePaths {
-    param([string]$Dir, [string]$Prefix, [int]$Depth)
-    $list = @()
-    if ($Depth -ge 6) { return $list }
-    foreach ($d in @(Get-ChildItem -LiteralPath $Dir -Directory | Sort-Object Name)) {
-        $rel = if ($Prefix -eq '') { $d.Name } else { "$Prefix\$($d.Name)" }
-        $list += $rel
-        $list += Get-GenrePaths -Dir $d.FullName -Prefix $rel -Depth ($Depth + 1)
+# エクスプローラーで選んだ既存フォルダを、手入力と同じ works からの相対パスにする。
+function Get-PickedGroup {
+    param([string]$WorksDir, [string]$Picked)
+    $prefix = [IO.Path]::GetFullPath($WorksDir).TrimEnd('\') + '\'
+    $path = [IO.Path]::GetFullPath($Picked).TrimEnd('\')
+    if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+        [IO.Directory]::Exists($path)) {
+        return $path.Substring($prefix.Length)
     }
-    return $list
+}
+
+function Select-GroupFolder {
+    param($Owner, $Box, [string]$WorksDir)
+    if (-not ('Atelier.FolderPicker' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'FolderPicker.cs')
+    }
+
+    # 入力済みの行はその場所、空欄は今回最後に選んだ場所から開く。
+    $start = $WorksDir
+    if ($Owner.Tag -and [IO.Directory]::Exists($Owner.Tag)) { $start = $Owner.Tag }
+    $current = if ($Box.Tag) { $Box.Tag } else { $Box.Text -replace '[/／＼￥¥]', '\' }
+    if ($current -and $current -notmatch '(^|\\)\.\.(\\|$)|[:*?"<>|]') {
+        $candidate = [IO.Path]::Combine($WorksDir, $current.TrimStart('\'))
+        if ([IO.Directory]::Exists($candidate)) { $start = $candidate }
+    }
+
+    $picked = [Atelier.FolderPicker]::Pick('works 内の保存先を選択', $start, $Owner.Handle)
+    if (-not $picked) { return }
+    $group = Get-PickedGroup -WorksDir $WorksDir -Picked $picked
+    if (-not $group) {
+        [void][System.Windows.Forms.MessageBox]::Show($Owner,
+            "works の中にあるサブフォルダを選んでください。`n$WorksDir", 'atelier', 'OK', 'Information')
+        return
+    }
+    $Owner.Tag = $picked
+    $Box.Text = $group
+    $Box.Tag = $group
+    $Box.SelectionStart = $Box.TextLength
+    $Box.ScrollToCaret()
 }
 
 # 全件を1枚の表で確認・編集するダイアログ。
-# 戻り値: キャンセル時は $null、OK時は各行の { Use, Title, Genre } の配列（入力順）
+# 戻り値: キャンセル時は $null、OK時は各行の { Use, Title, Genre, Picked } の配列（入力順）
 function Show-OrganizeDialog {
-    param([object[]]$Items, [string[]]$GenreList)
+    param([object[]]$Items, [string]$WorksDir)
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'atelier'
-    $form.FormBorderStyle = 'FixedDialog'
-    $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
-    $form.ClientSize = New-Object System.Drawing.Size(640, 395)
+    $form.ClientSize = New-Object System.Drawing.Size(812, 442)
     $form.Font = New-Object System.Drawing.Font('Meiryo UI', 9.5)
 
+    $tips = New-Object System.Windows.Forms.ToolTip
+    $tips.AutoPopDelay = 15000
     $headLabel = New-Object System.Windows.Forms.Label
-    $headLabel.Text = '整理するものにチェックを入れ、タイトルとグループを整えてください'
+    $headLabel.Text = '整理する原稿にチェックを入れ、保存先を「参照」で選ぶか、直接入力してください。'
     $headLabel.Location = New-Object System.Drawing.Point(15, 12)
     $headLabel.AutoSize = $true
     $form.Controls.Add($headLabel)
 
     # 列見出し
+    $fileHead = New-Object System.Windows.Forms.Label
+    $fileHead.Text = '原稿（更新日）'
+    $fileHead.Location = New-Object System.Drawing.Point(53, 40)
+    $fileHead.AutoSize = $true
+    $fileHead.Font = New-Object System.Drawing.Font('Meiryo UI', 8.25)
+    $fileHead.ForeColor = [System.Drawing.SystemColors]::GrayText
+    $form.Controls.Add($fileHead)
     $titleHead = New-Object System.Windows.Forms.Label
     $titleHead.Text = 'タイトル'
-    $titleHead.Location = New-Object System.Drawing.Point(272, 40)
+    $titleHead.Location = New-Object System.Drawing.Point(282, 40)
     $titleHead.AutoSize = $true
     $titleHead.Font = New-Object System.Drawing.Font('Meiryo UI', 8.25)
     $titleHead.ForeColor = [System.Drawing.SystemColors]::GrayText
     $form.Controls.Add($titleHead)
     $genreHead = New-Object System.Windows.Forms.Label
-    $genreHead.Text = 'グループ'
-    $genreHead.Location = New-Object System.Drawing.Point(435, 40)
+    $genreHead.Text = '保存先（works 内）'
+    $genreHead.Location = New-Object System.Drawing.Point(462, 40)
     $genreHead.AutoSize = $true
     $genreHead.Font = New-Object System.Drawing.Font('Meiryo UI', 8.25)
     $genreHead.ForeColor = [System.Drawing.SystemColors]::GrayText
@@ -56,10 +91,19 @@ function Show-OrganizeDialog {
     # 行ごとに本物の部品を並べる。DataGridView のセル芸はイベント頼みで壊れやすいため使わない
     $panel = New-Object System.Windows.Forms.Panel
     $panel.Location = New-Object System.Drawing.Point(15, 58)
-    $panel.Size = New-Object System.Drawing.Size(610, 252)
+    $panel.Size = New-Object System.Drawing.Size(782, 270)
+    $panel.Anchor = 'Top, Bottom, Left, Right'
     $panel.AutoScroll = $true
     $panel.BorderStyle = 'FixedSingle'
     $panel.BackColor = [System.Drawing.SystemColors]::Window
+
+    $preview = New-Object System.Windows.Forms.Label
+    $preview.Location = New-Object System.Drawing.Point(15, 336)
+    $preview.Size = New-Object System.Drawing.Size(782, 40)
+    $preview.Anchor = 'Bottom, Left, Right'
+    $preview.UseMnemonic = $false
+    $preview.AutoEllipsis = $true
+    $form.Controls.Add($preview)
 
     $checkBoxes = @()
     $titleBoxes = @()
@@ -79,48 +123,79 @@ function Show-OrganizeDialog {
         $lb.Text = '{0}  ({1})' -f $Items[$i].FileName, $Items[$i].DateText
         $lb.Location = New-Object System.Drawing.Point(38, ($y + 4))
         $lb.AutoSize = $false
-        $lb.Size = New-Object System.Drawing.Size(212, 18)
+        $lb.Size = New-Object System.Drawing.Size(222, 20)
+        $lb.UseMnemonic = $false
         $lb.AutoEllipsis = $true
         $panel.Controls.Add($lb)
 
         $tb = New-Object System.Windows.Forms.TextBox
-        $tb.Location = New-Object System.Drawing.Point(257, $y)
-        $tb.Width = 152
+        $tb.Location = New-Object System.Drawing.Point(267, $y)
+        $tb.Width = 172
         $tb.Text = $Items[$i].DefaultTitle
         $panel.Controls.Add($tb)
         $titleBoxes += $tb
 
-        # 本物のコンボボックスは「一覧から選ぶ」「新しい名前を打つ」の両方が最初からできる
-        $co = New-Object System.Windows.Forms.ComboBox
-        $co.Location = New-Object System.Drawing.Point(417, $y)
-        $co.Width = 168
-        $co.DropDownStyle = 'DropDown'
-        $co.DropDownWidth = 250
-        if ($GenreList.Count -gt 0) { $co.Items.AddRange($GenreList) }
-        $panel.Controls.Add($co)
-        $genreBoxes += $co
+        # 参照と手入力は同じ相対パス欄を使う。長い場合は末尾を見せる。
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.Location = New-Object System.Drawing.Point(447, $y)
+        $box.Width = 237
+        $box.Anchor = 'Top, Left, Right'
+        $box.Add_TextChanged({
+            $this.Tag = $null
+            $tips.SetToolTip($this, $this.Text)
+            $preview.Text = $this.Text
+        })
+        $box.Add_Enter({ $preview.Text = $this.Text })
+        $showEnd = {
+            if ($this.IsHandleCreated -and $this.TextLength -gt 0 -and -not $this.Focused) {
+                # 幅を狭めたときも末尾までスクロールし直す。
+                $this.Select(0, 0)
+                $this.ScrollToCaret()
+                $this.Select($this.TextLength, 0)
+                $this.ScrollToCaret()
+            }
+        }
+        $box.Add_LostFocus($showEnd)
+        $box.Add_SizeChanged($showEnd)
+        $panel.Controls.Add($box)
+        $genreBoxes += $box
+
+        $browse = New-Object System.Windows.Forms.Button
+        $browse.Text = '参照…'
+        $browse.Location = New-Object System.Drawing.Point(690, ($y - 1))
+        $browse.Size = New-Object System.Drawing.Size(72, 26)
+        $browse.Anchor = 'Top, Right'
+        $browse.Tag = $box
+        $browse.Add_Enter({ $preview.Text = $this.Tag.Text })
+        $browse.Add_Click({
+            Select-GroupFolder -Owner $form -Box $this.Tag -WorksDir $WorksDir
+        })
+        $panel.Controls.Add($browse)
     }
     $form.Controls.Add($panel)
 
     $hintLabel = New-Object System.Windows.Forms.Label
-    $hintLabel.Text = '＼で区切るとグループの中にグループを作れます（例: 版権＼グループ名）'
-    $hintLabel.Location = New-Object System.Drawing.Point(15, 320)
+    $hintLabel.Text = '新規は直接入力（例: 練習＼顔）'
+    $hintLabel.Location = New-Object System.Drawing.Point(15, 398)
     $hintLabel.AutoSize = $false
-    $hintLabel.Size = New-Object System.Drawing.Size(610, 18)
+    $hintLabel.Size = New-Object System.Drawing.Size(380, 22)
+    $hintLabel.Anchor = 'Bottom, Left'
     $hintLabel.Font = New-Object System.Drawing.Font('Meiryo UI', 8.25)
     $hintLabel.ForeColor = [System.Drawing.SystemColors]::GrayText
     $form.Controls.Add($hintLabel)
 
     $okButton = New-Object System.Windows.Forms.Button
     $okButton.Text = 'OK'
-    $okButton.Location = New-Object System.Drawing.Point(445, 350)
+    $okButton.Location = New-Object System.Drawing.Point(617, 397)
+    $okButton.Anchor = 'Bottom, Right'
     $okButton.Size = New-Object System.Drawing.Size(85, 30)
     $okButton.DialogResult = [System.Windows.Forms.DialogResult]::OK
     $form.Controls.Add($okButton)
 
     $cancelButton = New-Object System.Windows.Forms.Button
     $cancelButton.Text = 'キャンセル'
-    $cancelButton.Location = New-Object System.Drawing.Point(538, 350)
+    $cancelButton.Location = New-Object System.Drawing.Point(710, 397)
+    $cancelButton.Anchor = 'Bottom, Right'
     $cancelButton.Size = New-Object System.Drawing.Size(87, 30)
     $cancelButton.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $form.Controls.Add($cancelButton)
@@ -128,17 +203,29 @@ function Show-OrganizeDialog {
     $form.AcceptButton = $okButton
     $form.CancelButton = $cancelButton
 
-    if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+    $form.MinimumSize = New-Object System.Drawing.Size(765, 330)
+    $area = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
+    $form.Width = [Math]::Min($form.Width, $area.Width)
+    $form.Height = [Math]::Min($form.Height, $area.Height)
 
-    $answers = @()
-    for ($i = 0; $i -lt $Items.Count; $i++) {
-        $answers += [pscustomobject]@{
-            Use   = $checkBoxes[$i].Checked
-            Title = [string]$titleBoxes[$i].Text
-            Genre = [string]$genreBoxes[$i].Text
+    try {
+        if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+
+        $answers = @()
+        for ($i = 0; $i -lt $Items.Count; $i++) {
+            $answers += [pscustomobject]@{
+                Use   = $checkBoxes[$i].Checked
+                Title = [string]$titleBoxes[$i].Text
+                Genre = [string]$genreBoxes[$i].Text
+                Picked = $null -ne $genreBoxes[$i].Tag
+            }
         }
+        return ,$answers
     }
-    return ,$answers
+    finally {
+        $tips.Dispose()
+        $form.Dispose()
+    }
 }
 
 function Show-ConfirmDialog {
@@ -196,13 +283,7 @@ try {
         }
     }
 
-    # 既存グループ = works 配下のグループ階層
-    $genres = @()
-    if (Test-Path -LiteralPath $worksDir -PathType Container) {
-        $genres = @(Get-GenrePaths -Dir $worksDir -Prefix '' -Depth 0)
-    }
-
-    $answers = Show-OrganizeDialog -Items $items -GenreList $genres
+    $answers = Show-OrganizeDialog -Items $items -WorksDir $worksDir
     if ($null -eq $answers) {
         Write-Host '中止しました。何も変更していません。'
         return
@@ -225,10 +306,13 @@ try {
 
         # 末尾のドット・空白はフォルダ名に使えないため落とす
         $title = $answer.Title.Trim().TrimEnd('.', ' ')
-        # グループは \ または / 区切りで入れ子にできる（例: 版権\グループ名）
-        # IMEで入りがちな全角の＼／￥や¥も区切りとして読み替える
-        $genreSegments = @(($answer.Genre -replace '[/／＼￥¥]', '\') -split '\\' |
-            ForEach-Object { $_.Trim().TrimEnd('.', ' ') } | Where-Object { $_ -ne '' })
+        # 参照したフォルダ名にある全角記号はそのまま使い、手入力だけ区切りを読み替える。
+        if ($answer.Picked) {
+            $genreSegments = @($answer.Genre -split '\\')
+        } else {
+            $genreSegments = @(($answer.Genre -replace '[/／＼￥¥]', '\') -split '\\' |
+                ForEach-Object { $_.Trim().TrimEnd('.', ' ') } | Where-Object { $_ -ne '' })
+        }
 
         if ($title -eq '') {
             Write-Host "  スキップ: $($clip.Name)（タイトルが空です）"
