@@ -236,6 +236,8 @@ function Show-ConfirmDialog {
     return ($result -eq [System.Windows.Forms.DialogResult]::Yes)
 }
 
+# organize.bat はチェックした原稿をすべて移動したときだけ自動で閉じる。
+# 0 は移動完了、1 はエラーやスキップ、2 は対象なし・中止。
 try {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -254,21 +256,21 @@ try {
     }
     if (-not $root) {
         Write-Host '先に setup.bat を実行してください。'
-        return
+        exit 1
     }
 
     $wipDir = Join-Path $root 'wip'
     $worksDir = Join-Path $root 'works'
     if (-not (Test-Path -LiteralPath $wipDir -PathType Container)) {
         Write-Host 'wip フォルダが見つかりません。先に setup.bat を実行してください。'
-        return
+        exit 1
     }
 
     $clips = @(Get-ChildItem -LiteralPath $wipDir -Filter *.clip -File | Sort-Object Name)
     if ($clips.Count -eq 0) {
         Write-Host '整理するものはありません。'
         Write-Host 'wip フォルダに .clip が見つかりませんでした。'
-        return
+        exit 2
     }
 
     Write-Host "$($clips.Count) 件見つかりました。"
@@ -286,7 +288,7 @@ try {
     $answers = Show-OrganizeDialog -Items $items -WorksDir $worksDir
     if ($null -eq $answers) {
         Write-Host '中止しました。何も変更していません。'
-        return
+        exit 2
     }
 
     $plan = @()
@@ -373,7 +375,8 @@ try {
         } else {
             Write-Host '移動できるものがありませんでした。'
         }
-        return
+        if ($skipped -gt 0) { exit 1 }
+        exit 2
     }
 
     # 実行計画の全文はコンソールへ、確認ダイアログには要約だけを出す
@@ -388,7 +391,7 @@ try {
 
     if (-not (Show-ConfirmDialog -Message "$($plan.Count)件を移動します。実行しますか?")) {
         Write-Host '中止しました。何も変更していません。'
-        return
+        exit 2
     }
 
     $done = 0
@@ -412,8 +415,11 @@ try {
     if ($failed -gt 0) { Write-Host "$failed 件は移動できませんでした。wip に残っています。" }
     if ($skipped -gt 0) { Write-Host "$skipped 件はスキップしました。wip に残っています。" }
     if ($left -gt 0) { Write-Host "$left 件はチェックを入れなかったので、wip にそのままです。" }
+    if ($failed -gt 0 -or $skipped -gt 0) { exit 1 }
+    exit 0
 }
 catch {
     Write-Host ''
     Write-Host "エラーが発生しました: $($_.Exception.Message)"
+    exit 1
 }

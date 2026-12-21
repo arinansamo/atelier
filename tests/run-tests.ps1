@@ -126,6 +126,7 @@ $env:ATELIER_TEST_CANCEL = ''
 $env:ATELIER_TEST_CONFIRM = 'Yes'
 $env:ATELIER_TEST_GRID = '~|らくがき;~|らくがき'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
+Assert ($LASTEXITCODE -eq 0) 'organize: close after moving all checked clips'
 $grpDir = Join-Path $rootDir 'works\らくがき'
 Assert (Test-Path -LiteralPath (Join-Path $grpDir '20260703-aaa.clip')) 'organize: clip renamed into group directly'
 Assert (-not (Test-Path -LiteralPath (Join-Path $grpDir '20260703-aaa') -PathType Container)) 'organize: no per-work folder created'
@@ -137,6 +138,7 @@ Assert (Test-Path -LiteralPath (Join-Path $wipDir 'ccc.png')) 'organize: unrelat
 Assert ($out.Contains('2 件を移動しました')) 'organize: result count shown'
 Assert ($out.Contains('[らくがき]')) 'organize: group shown in plan'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
+Assert ($LASTEXITCODE -eq 2) 'organize: keep result visible on empty wip'
 Assert ($out.Contains('整理するものはありません')) 'organize: nothing-to-do message'
 
 # ---- 3. organize: 入れ子グループ・区切りの正規化 ----
@@ -192,6 +194,7 @@ New-TestFile (Join-Path $wipDir 'eee.clip') ([datetime]'2026-08-01 11:00')
 $env:ATELIER_TEST_GRID = '夏の絵|版権\ゆめアニメ'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'eee.clip')) 'collision-1: same-name work stays in wip'
+Assert ($LASTEXITCODE -eq 1) 'organize: keep result visible on all skipped'
 Assert ($out.Contains('既にあります')) 'collision-1: same-name skip message'
 Assert ([System.IO.File]::ReadAllText($existing) -eq 'KEEP-ME') 'collision-1: existing file content untouched'
 Remove-Item -LiteralPath (Join-Path $wipDir 'eee.clip') -Force
@@ -203,6 +206,7 @@ $env:ATELIER_TEST_GRID = '~|らくがき'
 $env:ATELIER_TEST_RACE_FILE = $raceFile
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 $env:ATELIER_TEST_RACE_FILE = ''
+Assert ($LASTEXITCODE -eq 1) 'organize: keep result visible on move failure'
 Assert ($out.Contains('移動できませんでした')) 'collision-3: race reported as move failure'
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'www.clip')) 'collision-3: source stays in wip'
 Assert ([System.IO.File]::ReadAllText($raceFile) -eq 'RACE-ORIGINAL') 'collision-3: file that appeared during confirm not overwritten'
@@ -234,11 +238,13 @@ Assert ($out.Contains('タイトルが空')) 'organize: empty title message'
 $env:ATELIER_TEST_GRID = '!'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'fff.clip')) 'organize: unchecked row stays'
+Assert ($LASTEXITCODE -eq 2) 'organize: keep result visible on no selection'
 Assert ($out.Contains('チェックが入っていなかった')) 'organize: all-unchecked message'
 
 $env:ATELIER_TEST_CANCEL = '1'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'fff.clip')) 'organize: cancel keeps clip'
+Assert ($LASTEXITCODE -eq 2) 'organize: keep result visible on cancel'
 Assert ($out.Contains('中止しました')) 'organize: cancel message'
 $env:ATELIER_TEST_CANCEL = ''
 Remove-Item -LiteralPath (Join-Path $wipDir 'fff.clip') -Force
@@ -250,6 +256,7 @@ $env:ATELIER_TEST_GRID = '~|らくがき;!'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $grpDir '20260804-yyy.clip')) 'organize: checked row moved'
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'zzz.clip')) 'organize: unchecked row stays put'
+Assert ($LASTEXITCODE -eq 0) 'organize: unchecked clips do not block closing'
 Assert ($out.Contains('1 件はチェックを入れなかったので')) 'organize: leftover summary line'
 Remove-Item -LiteralPath (Join-Path $wipDir 'zzz.clip') -Force
 
@@ -260,6 +267,7 @@ $env:ATELIER_TEST_GRID = 'かぶり|らくがき;かぶり|らくがき'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $grpDir '20260802-かぶり.clip')) 'collision-2: first of two same-name rows moved'
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'jjj.clip')) 'collision-2: second same-name row stays in wip'
+Assert ($LASTEXITCODE -eq 1) 'organize: keep result visible on partial skip'
 Assert ($out.Contains('もうあります')) 'collision-2: same-run duplicate message'
 Remove-Item -LiteralPath (Join-Path $wipDir 'jjj.clip') -Force
 
@@ -270,6 +278,7 @@ $env:ATELIER_TEST_CONFIRM = 'No'
 $out = (& $organizeScript -ToolDir $toolDir 6>&1 | Out-String)
 Assert (Test-Path -LiteralPath (Join-Path $wipDir 'hhh.clip')) 'organize: No keeps clip in wip'
 Assert (-not (Test-Path -LiteralPath (Join-Path $grpDir '20260803-hhh.clip'))) 'organize: No creates nothing'
+Assert ($LASTEXITCODE -eq 2) 'organize: keep result visible on declined confirmation'
 Assert ($out.Contains('中止しました')) 'organize: No message'
 Remove-Item -LiteralPath (Join-Path $wipDir 'hhh.clip') -Force
 $env:ATELIER_TEST_CONFIRM = 'Yes'
